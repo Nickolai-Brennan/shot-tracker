@@ -9,7 +9,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/setup-python@v5
         with:
@@ -99,6 +99,81 @@ jobs:
           print(json.dumps(report,indent=2))
           if any(v["status"]!="common_fields_exact_match" for v in report.values()): raise SystemExit(1)
           PY
+      - name: Inventory and probe every Python export
+        if: always()
+        run: |
+          python - <<'PY'
+          import inspect,json,time
+          from pathlib import Path
+          import pgatourpy as p
+          import pandas as pd
+          out=Path("evidence")
+          values=dict(tournament_id="R2026475",ids=["R2026475"],player_id="39971",player_ids=["39971"],round=1,year=2026,season=2026,tour="R",stat_id="02675")
+          report={}
+          def encode(x):
+              if isinstance(x,pd.DataFrame): return json.loads(x.to_json(orient="records",date_format="iso"))
+              if isinstance(x,pd.Series): return json.loads(x.to_json())
+              return str(x)
+          for name in sorted(n for n in p.__all__ if n.startswith("pga_")):
+              fn=getattr(p,name); sig=inspect.signature(fn)
+              args={k:values[k] for k,v in sig.parameters.items() if k in values and (v.default is inspect.Parameter.empty or k in ("year","tour"))}
+              missing=[k for k,v in sig.parameters.items() if v.default is inspect.Parameter.empty and k not in args]
+              rec=dict(signature=str(sig),arguments=args)
+              report[name]=rec
+              if missing:
+                  rec.update(status="needs_fixture",missing=missing); continue
+              start=time.monotonic()
+              try:
+                  x=fn(**args)
+                  rec.update(status="empty" if x is None or (hasattr(x,"__len__") and len(x)==0) else "received",type=type(x).__name__)
+                  if isinstance(x,pd.DataFrame): rec.update(rows=len(x),schema={k:str(v) for k,v in x.dtypes.items()},nulls=x.isna().sum().to_dict())
+                  (out/f"full-python-{name}.json").write_text(json.dumps(x,default=encode,allow_nan=False))
+              except Exception as e: rec.update(status="error",error=str(e))
+              finally:
+                  rec["elapsed_ms"]=round((time.monotonic()-start)*1000)
+                  (out/"full-python-status.json").write_text(json.dumps(report,default=encode,indent=2))
+                  time.sleep(0.3)
+          (out/"full-python-status.json").write_text(json.dumps(report,default=encode,indent=2))
+          PY
+      - name: Inventory and probe every R export
+        if: always()
+        run: |
+          Rscript - <<'RS'
+          library(pgatouR)
+          library(jsonlite)
+          vals <- list(tournament_id="R2026475",ids="R2026475",player_id="39971",player_ids=c("39971"),round=1L,year=2026L,season=2026L,tour="R",stat_id="02675")
+          report <- list()
+          for(n in sort(grep("^pga_",getNamespaceExports("pgatouR"),value=TRUE))) {
+            fn <- getExportedValue("pgatouR",n)
+            f <- formals(fn)
+            required <- names(f)[vapply(as.list(f),function(x) identical(x,quote(expr=)),logical(1))]
+            required <- setdiff(required,"...")
+            args <- vals[intersect(names(vals),union(required,intersect(names(f),c("year","tour"))))]
+            missing <- setdiff(required,names(args))
+            rec <- list(signature=paste(deparse(f),collapse=" "),arguments=args)
+            if(length(missing)) {
+              rec$status <- "needs_fixture"; rec$missing <- missing
+            } else {
+              start <- Sys.time()
+              rec <- tryCatch({
+                x <- do.call(fn,args)
+                rec$status <- if(is.null(x)||length(x)==0||(is.data.frame(x)&&nrow(x)==0)) "empty" else "received"
+                rec$type <- class(x)
+                if(is.data.frame(x)) {
+                  rec$rows <- nrow(x)
+                  rec$schema <- lapply(x,class)
+                  rec$nulls <- lapply(x,function(v) sum(is.na(v)))
+                }
+                write_json(x,paste0("evidence/full-r-",n,".json"),dataframe="rows",na="null",digits=NA,auto_unbox=TRUE)
+                rec
+              },error=function(e) {rec$status <- "error"; rec$error <- conditionMessage(e); rec})
+              rec$elapsed_ms <- as.numeric(difftime(Sys.time(),start,units="secs"))*1000
+            }
+            report[[n]] <- rec
+            write_json(report,"evidence/full-r-status.json",auto_unbox=TRUE,pretty=TRUE)
+            Sys.sleep(0.3)
+          }
+          RS
       - uses: actions/upload-artifact@v4
         if: always()
         with:
