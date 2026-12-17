@@ -32,7 +32,7 @@ jobs:
         run: |
           Rscript -e 'install.packages(c("remotes","testthat"), repos="https://cloud.r-project.org"); remotes::install_local("r", dependencies=TRUE, upgrade="never"); library(pgatouR)'
           set -o pipefail
-          Rscript -e 'library(pgatouR); testthat::test_dir("r/tests/testthat", stop_on_failure=TRUE)' 2>&1 | tee evidence/r-tests.txt
+          Rscript -e 'pkgload::load_all("r"); testthat::test_local("r", stop_on_failure=TRUE)' 2>&1 | tee evidence/r-tests.txt
       - name: Capture Python live outputs
         if: always()
         run: |
@@ -95,6 +95,13 @@ jobs:
                   return Counter(json.dumps({k:row.get(k) for k in common},sort_keys=True) for row in rows)
               equal=bool(a and b and common and records(a)==records(b))
               report[name]={"status":"common_fields_exact_match" if equal else "review_required","python_rows":len(a),"r_rows":len(b),"common_columns":common,"python_only":sorted(ca-cb),"r_only":sorted(cb-ca)}
+              if not equal and "player_id" in common:
+                  aa={str(row["player_id"]):row for row in a}; bb={str(row["player_id"]):row for row in b}
+                  report[name]["player_id_unique"] = len(aa)==len(a) and len(bb)==len(b)
+                  report[name]["python_only_ids"]=sorted(aa.keys()-bb.keys())
+                  report[name]["r_only_ids"]=sorted(bb.keys()-aa.keys())
+                  if report[name]["player_id_unique"]:
+                      report[name]["field_differences"]=[{"player_id":i,"field":k,"python":aa[i].get(k),"r":bb[i].get(k)} for i in sorted(aa.keys()&bb.keys()) for k in common if aa[i].get(k)!=bb[i].get(k)]
           (out/"comparison.json").write_text(json.dumps(report,indent=2))
           print(json.dumps(report,indent=2))
           if any(v["status"]!="common_fields_exact_match" for v in report.values()): raise SystemExit(1)
