@@ -11,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -78,6 +79,7 @@ jobs:
         run: |
           python - <<'PY'
           import json,re
+          from certification.validate import canonical
           from pathlib import Path
           from collections import Counter
           out=Path("evidence")
@@ -92,7 +94,7 @@ jobs:
               ca=set().union(*(set(row) for row in a)); cb=set().union(*(set(row) for row in b))
               common=sorted(ca&cb)
               def records(rows):
-                  return Counter(json.dumps({k:row.get(k) for k in common},sort_keys=True) for row in rows)
+                  return Counter(json.dumps(canonical({k:row.get(k) for k in common}),sort_keys=True) for row in rows)
               equal=bool(a and b and common and records(a)==records(b))
               report[name]={"status":"common_fields_exact_match" if equal else "review_required","python_rows":len(a),"r_rows":len(b),"common_columns":common,"python_only":sorted(ca-cb),"r_only":sorted(cb-ca)}
               if not equal and "player_id" in common:
@@ -148,7 +150,7 @@ jobs:
           Rscript - <<'RS'
           library(pgatouR)
           library(jsonlite)
-          vals <- list(tournament_id="R2026475",ids="R2026475",player_id="39971",player_ids=c("39971"),round=1L,year=2026L,season=2026L,tour="R",stat_id="02675")
+          vals <- list(tournament_id="R2026475",ids="R2026475",player_id="39971",player_ids=c("39971"),round=1L,year=2026L,season=2026L,tour="R",stat_id="02675",course_id="665",course="665",hole=1L,record_id="2-1-11")
           report <- list()
           for(n in sort(grep("^pga_",getNamespaceExports("pgatouR"),value=TRUE))) {
             fn <- getExportedValue("pgatouR",n)
@@ -181,6 +183,9 @@ jobs:
             Sys.sleep(0.3)
           }
           RS
+      - name: Full comparison and certification report
+        if: always()
+        run: python certification/validate.py evidence
       - uses: actions/upload-artifact@v4
         if: always()
         with:
