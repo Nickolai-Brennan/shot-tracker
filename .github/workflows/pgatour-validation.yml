@@ -1,0 +1,106 @@
+name: PGA TOUR library validation
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/pgatour-validation.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: r-lib/actions/setup-r@v2
+      - name: Clone and record source revisions
+        run: |
+          mkdir -p evidence
+          git clone https://github.com/Nickolai-Brennan/pgatourPY.git py
+          git clone https://github.com/Nickolai-Brennan/pgatouR.git r
+          git -C py rev-parse HEAD > evidence/python-revision.txt
+          git -C r rev-parse HEAD > evidence/r-revision.txt
+      - name: Install Python and run bundled tests
+        run: |
+          pip install './py[dev]'
+          python -c 'import pgatourpy; print(pgatourpy.__version__)'
+          python -m pytest py/tests --junitxml=evidence/python-tests.xml
+      - name: Install R and run bundled tests
+        if: always()
+        run: |
+          Rscript -e 'install.packages(c("remotes","testthat"), repos="https://cloud.r-project.org"); remotes::install_local("r", dependencies=TRUE, upgrade="never"); library(pgatouR)'
+          set -o pipefail
+          Rscript -e 'library(pgatouR); testthat::test_dir("r/tests/testthat", stop_on_failure=TRUE)' 2>&1 | tee evidence/r-tests.txt
+      - name: Capture Python live outputs
+        if: always()
+        run: |
+          python - <<'PY'
+          import pgatourpy as p
+          import pandas as pd
+          import json, inspect
+          from pathlib import Path
+          out = Path("evidence")
+          (out/"python-functions.json").write_text(json.dumps({n:str(inspect.signature(getattr(p,n))) for n in dir(p) if n.startswith("pga_")}, indent=2))
+          cases = {"schedule":lambda:p.pga_schedule(2026),"players":lambda:p.pga_players(),"leaderboard":lambda:p.pga_leaderboard("R2026475"),"scorecard":lambda:p.pga_scorecard("R2026475","39971"),"shots":lambda:p.pga_shot_details("R2026475","39971",round=1)}
+          status={}
+          for name, call in cases.items():
+              try:
+                  x=call()
+                  if not isinstance(x,pd.DataFrame): raise TypeError(type(x).__name__)
+                  x.to_json(out/f"python-{name}.json",orient="records",date_format="iso")
+                  status[name]={"rows":len(x),"columns":list(x.columns),"status":"received" if len(x) else "empty"}
+              except Exception as e: status[name]={"status":"error","error":str(e)}
+          (out/"python-status.json").write_text(json.dumps(status,indent=2))
+          if any(v["status"]!="received" for v in status.values()): raise SystemExit(1)
+          PY
+      - name: Capture R live outputs
+        if: always()
+        run: |
+          Rscript - <<'RS'
+          library(pgatouR)
+          library(jsonlite)
+          write_json(sort(getNamespaceExports("pgatouR")), "evidence/r-functions.json")
+          cases <- list(schedule=function() pga_schedule(2026), players=function() pga_players(), leaderboard=function() pga_leaderboard("R2026475"), scorecard=function() pga_scorecard("R2026475","39971"), shots=function() pga_shot_details("R2026475","39971",round=1))
+          status <- lapply(names(cases), function(n) tryCatch({
+            x <- cases[[n]]()
+            stopifnot(is.data.frame(x))
+            write_json(x, paste0("evidence/r-",n,".json"), dataframe="rows", na="null", digits=NA)
+            list(status=if(nrow(x)>0) "received" else "empty", rows=nrow(x), columns=names(x))
+          }, error=function(e) list(status="error",error=conditionMessage(e))))
+          names(status) <- names(cases)
+          write_json(status,"evidence/r-status.json",auto_unbox=TRUE,pretty=TRUE)
+          if(any(vapply(status,function(x) x$status!="received",logical(1)))) quit(status=1)
+          RS
+      - name: Compare normalized outputs
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,re
+          from pathlib import Path
+          from collections import Counter
+          out=Path("evidence")
+          def normalize(k):
+              return re.sub(r"[^a-z0-9]+","_",re.sub(r"([a-z0-9])([A-Z])",r"\1_\2",k).lower()).strip("_")
+          report={}
+          for name in ("schedule","players","leaderboard","scorecard","shots"):
+              paths=[out/f"{lang}-{name}.json" for lang in ("python","r")]
+              if not all(p.exists() for p in paths):
+                  report[name]={"status":"missing_output"}; continue
+              a,b=[[{normalize(k):v for k,v in row.items()} for row in json.loads(p.read_text())] for p in paths]
+              ca=set().union(*(set(row) for row in a)); cb=set().union(*(set(row) for row in b))
+              common=sorted(ca&cb)
+              def records(rows):
+                  return Counter(json.dumps({k:row.get(k) for k in common},sort_keys=True) for row in rows)
+              equal=bool(a and b and common and records(a)==records(b))
+              report[name]={"status":"common_fields_exact_match" if equal else "review_required","python_rows":len(a),"r_rows":len(b),"common_columns":common,"python_only":sorted(ca-cb),"r_only":sorted(cb-ca)}
+          (out/"comparison.json").write_text(json.dumps(report,indent=2))
+          print(json.dumps(report,indent=2))
+          if any(v["status"]!="common_fields_exact_match" for v in report.values()): raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pgatour-validation-evidence
+          path: evidence/
