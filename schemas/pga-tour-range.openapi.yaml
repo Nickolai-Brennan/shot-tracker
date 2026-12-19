@@ -1,0 +1,488 @@
+openapi: 3.1.0
+info:
+  title: PGA TOUR Range API — Observed Contract
+  version: 0.1.0
+  description: Unofficial V1 Shot Tracker documentation of captured responses from December 18, 2026. Required properties
+    reflect the archived pilot, not a provider guarantee. Additional fields are accepted. No credentials were supplied for
+    these historical REST requests; access and permitted use may change. MQTT and analytics/advertising endpoints are excluded
+    from this executable contract because they were not independently verified.
+servers:
+- url: https://data-api.pgatour.com
+tags:
+- name: Range Tracker
+paths:
+  /scoring/tcotr/{tournId}:
+    get:
+      operationId: getRangeTournament
+      tags:
+      - Range Tracker
+      summary: Discover tournament roster and available practice sessions
+      description: GET with no request body or observed query parameters. Empty sessions mean no listed practice sessions,
+        not necessarily zero balls hit.
+      parameters:
+      - $ref: '#/components/parameters/TournamentId'
+      responses:
+        '200':
+          description: Observed successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TournamentMetadata'
+        '404':
+          description: Observed invalid tournament ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                status: error
+                detail: Tournament schedule not found for R2025999
+        default:
+          description: Other status/body contracts unverified; preserve response and classify safely.
+  /scoring/tcotr/{tournId}/player/{pId}/{sId}:
+    get:
+      operationId: getRangePlayerSession
+      tags:
+      - Range Tracker
+      summary: Retrieve individual practice shots for one session
+      description: GET with no request body or observed query parameters. Use only a combination discovered in tournament
+        metadata. Verify response IDs, deduplicate and reconcile to ballsHit.
+      parameters:
+      - $ref: '#/components/parameters/TournamentId'
+      - $ref: '#/components/parameters/PlayerId'
+      - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Observed successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerSession'
+        default:
+          description: Non-200 session responses have not been independently verified; preserve error details.
+components:
+  parameters:
+    TournamentId:
+      name: tournId
+      in: path
+      required: true
+      description: PGA TOUR tournament ID, discover from schedule
+      schema:
+        type: string
+      example: R2026011
+    PlayerId:
+      name: pId
+      in: path
+      required: true
+      description: PGA TOUR master player ID discovered in metadata players[]
+      schema:
+        type: string
+      example: '57366'
+    SessionId:
+      name: sId
+      in: path
+      required: true
+      description: Session ID discovered in selected player sessions[]; ISO date observed
+      schema:
+        type: string
+      example: '2026-03-15'
+  schemas:
+    ImageAsset:
+      type: object
+      description: Image asset reference.
+      properties:
+        imageOrg:
+          type: string
+          description: Provider image organization
+        imagePath:
+          type: string
+          description: Provider asset path
+      required:
+      - imageOrg
+      - imagePath
+      additionalProperties: true
+    TournamentLogo:
+      type: object
+      description: Tournament logo; may be generic.
+      properties:
+        url:
+          type: string
+          description: Image URL
+        imageAsset:
+          $ref: '#/components/schemas/ImageAsset'
+      required:
+      - url
+      - imageAsset
+      additionalProperties: true
+    TournamentStatus:
+      type: object
+      description: Competition status, not range availability.
+      properties:
+        roundStatus:
+          type: string
+          description: Competition status code; OFFICIAL observed
+        roundStatusDisplay:
+          type: string
+          description: Competition status label
+        roundStatusColor:
+          type: string
+          description: Source color label
+        roundDisplay:
+          type: string
+          description: Competition round display; R4 or Playoff observed
+      required:
+      - roundStatus
+      - roundStatusDisplay
+      - roundStatusColor
+      - roundDisplay
+      additionalProperties: true
+    TournamentData:
+      type: object
+      description: Tournament metadata.
+      properties:
+        name:
+          type: string
+          description: Tournament display name
+        course:
+          type: string
+          description: Course display name; not a course ID
+        city:
+          type: string
+          description: Host city
+        stateCode:
+          type: string
+          description: Host state code
+        country:
+          type: string
+          description: Host country name
+        tournamentStatus:
+          $ref: '#/components/schemas/TournamentStatus'
+        tournamentLogo:
+          $ref: '#/components/schemas/TournamentLogo'
+      required:
+      - name
+      - course
+      - city
+      - stateCode
+      - country
+      - tournamentStatus
+      - tournamentLogo
+      additionalProperties: true
+    EventSession:
+      type: object
+      description: Discoverable event session.
+      properties:
+        displayName:
+          type: string
+          description: Session display label
+        sessionId:
+          type: string
+          description: Event-scoped session identifier; YYYY-MM-DD observed
+        date:
+          type: string
+          description: Session calendar date
+          format: date
+      required:
+      - displayName
+      - sessionId
+      - date
+      additionalProperties: true
+    PlayerSessionCount:
+      type: object
+      description: Reported player-session shot count, not retrieved shot count.
+      properties:
+        sessionId:
+          type: string
+          description: Event-scoped session identifier
+        ballsHit:
+          type: string
+          description: Reported count encoded as a decimal string; validated as nonnegative for normalization
+          pattern: ^[0-9]+$
+      required:
+      - sessionId
+      - ballsHit
+      additionalProperties: true
+    PlayerSnapshot:
+      type: object
+      description: Player competition snapshot, not necessarily as of practice time.
+      properties:
+        playerId: &id001
+          type: string
+          description: PGA TOUR player ID; preserve as text
+        currentRound: &id002
+          type: string
+          description: Source round display; R4, R2, R-1 and - observed
+        teeTime: &id003
+          description: All captured values null; non-null representation unknown and intentionally unconstrained
+          examples:
+          - null
+        countryCode: &id004
+          type: string
+          description: Provider country code
+        countryName: &id005
+          type: string
+          description: Player country name
+        playerName: &id006
+          type: string
+          description: Full display name
+        shortName: &id007
+          type: string
+          description: Short display name
+        position: &id008
+          type: string
+          description: Competition position display; e.g. T24 or CUT
+        total: &id009
+          type: string
+          description: Competition event score display; retain E or signed string
+        roundScore: &id010
+          type: string
+          description: Competition round score display
+        groupNumber: &id011
+          type: integer
+          description: Provider grouping; -1 observed, semantics unconfirmed
+      required:
+      - playerId
+      - currentRound
+      - teeTime
+      - countryCode
+      - countryName
+      - playerName
+      - shortName
+      - position
+      - total
+      - roundScore
+      - groupNumber
+      additionalProperties: true
+    EventPlayer:
+      type: object
+      description: Player metadata at event.
+      properties:
+        playerId: *id001
+        currentRound: *id002
+        teeTime: *id003
+        countryCode: *id004
+        countryName: *id005
+        playerName: *id006
+        shortName: *id007
+        position: *id008
+        total: *id009
+        roundScore: *id010
+        groupNumber: *id011
+        sort:
+          type: integer
+          description: Source display order
+        currentSessionStatus:
+          type: string
+          description: REPLAY or NONE observed; not exhaustive
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlayerSessionCount'
+          description: Listed practice dates for the player; empty does not establish zero practice.
+      required:
+      - playerId
+      - currentRound
+      - teeTime
+      - countryCode
+      - countryName
+      - playerName
+      - shortName
+      - position
+      - total
+      - roundScore
+      - groupNumber
+      - sort
+      - currentSessionStatus
+      - sessions
+      additionalProperties: true
+    TournamentMetadata:
+      type: object
+      description: Captured successful tournament metadata response.
+      properties:
+        tournamentId:
+          type: string
+          description: PGA TOUR tournament ID
+        tournamentData:
+          $ref: '#/components/schemas/TournamentData'
+        currentSession:
+          type:
+          - string
+          - 'null'
+          description: Selected/current range date; null observed when no session listed
+        availableSessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventSession'
+          description: Event session dates; may be empty
+        players:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventPlayer'
+          description: Tournament roster
+      required:
+      - tournamentId
+      - tournamentData
+      - currentSession
+      - availableSessions
+      - players
+      additionalProperties: true
+    RadarMeasurement:
+      type: object
+      description: Preserve raw label and display value; parse by label rather than position.
+      properties:
+        name:
+          type: string
+          description: Radar label; Carry, Ball Speed, Apex, Curve, Launch Angle and Landing Angle observed
+        value:
+          type: string
+          description: Display string with unit/direction, e.g. 283 yds or 15 yds (R)
+      required:
+      - name
+      - value
+      additionalProperties: true
+    BallTrajectory:
+      type: object
+      description: Ball flight fit. Length of coefficient vectors is not hardcoded.
+      properties:
+        xFit:
+          type: array
+          items:
+            type: number
+          description: First horizontal polynomial; 7 coefficients observed; ascending powers and meters inferred
+        yFit:
+          type: array
+          items:
+            type: number
+          description: Vertical polynomial; 7 coefficients observed; ascending powers and meters inferred
+        zFit:
+          type: array
+          items:
+            type: number
+          description: Second horizontal polynomial; 7 coefficients observed; bearing/sign unverified
+        kind:
+          type: string
+          description: Flight observed; other kinds unknown
+        spinRateFit:
+          type: array
+          items:
+            type: number
+          description: Spin polynomial; 4 coefficients observed, units unverified
+        timeInterval:
+          type: array
+          items:
+            type: number
+          minItems: 2
+          maxItems: 2
+          description: Fitted flight interval. Two bounds observed; elapsed seconds inferred.
+        validTimeInterval:
+          type: array
+          items:
+            type: number
+          minItems: 2
+          maxItems: 2
+          description: Provider-valid fit bounds. Two bounds observed; elapsed seconds inferred.
+        measuredTimeInterval:
+          type: array
+          items:
+            type: number
+          minItems: 2
+          maxItems: 2
+          description: Reported measurement bounds; may cover part of flight. Two bounds observed; elapsed seconds inferred.
+      required:
+      - xFit
+      - yFit
+      - zFit
+      - kind
+      - spinRateFit
+      - timeInterval
+      - validTimeInterval
+      - measuredTimeInterval
+      additionalProperties: true
+    RangeShot:
+      type: object
+      description: Individual practice shot.
+      properties:
+        shotId:
+          type: string
+          description: Source identifier; UUID format observed, global uniqueness unproven
+        shotNumber:
+          type: integer
+          description: Session shot ordinal
+        shotHitTime:
+          type: integer
+          description: Unix epoch milliseconds
+          format: int64
+        distance:
+          type: number
+          description: Precise carry in yards
+        distanceDisplay:
+          type: string
+          description: Rounded carry display with unit
+        radarDataDisplay:
+          type: array
+          items:
+            $ref: '#/components/schemas/RadarMeasurement'
+          description: Display measurements, six per shot in pilot
+        ballTrajectory:
+          $ref: '#/components/schemas/BallTrajectory'
+      required:
+      - shotId
+      - shotNumber
+      - shotHitTime
+      - distance
+      - distanceDisplay
+      - radarDataDisplay
+      - ballTrajectory
+      additionalProperties: true
+    PlayerSession:
+      type: object
+      description: Captured successful player-session response.
+      properties:
+        playerId:
+          type: string
+          description: Requested PGA TOUR player ID
+        tournamentId:
+          type: string
+          description: Requested PGA TOUR tournament ID
+        eventId:
+          type: integer
+          description: Internal provider identifier; 1 observed; namespace unknown
+        sessionId:
+          type: string
+          description: Requested event-scoped session ID
+        player:
+          $ref: '#/components/schemas/PlayerSnapshot'
+        rangeShots:
+          type: array
+          items:
+            $ref: '#/components/schemas/RangeShot'
+          description: Individual practice shots; reverse chronological order observed, not guaranteed
+      required:
+      - playerId
+      - tournamentId
+      - eventId
+      - sessionId
+      - player
+      - rangeShots
+      additionalProperties: true
+    ErrorResponse:
+      type: object
+      description: Observed invalid-tournament error response.
+      properties:
+        status:
+          type: string
+          description: Source error code; error observed
+        detail:
+          type: string
+          description: Provider error message
+      required:
+      - status
+      - detail
+      additionalProperties: true
+x-unverified-endpoints:
+- method: POST
+  url: https://data-api.pgatour.com/live-data/mqtt-custom-auth
+  purpose: Live MQTT authentication (user-supplied observation)
+  requestSchema: unknown
+  responseSchema: unknown
+  parameters: unknown
